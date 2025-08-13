@@ -10,3 +10,13 @@ config UART_MCHP_SERCOM_G1
 	select PINCTRL
 	help
 	  This option enables UART driver for group (g1) of SERCOM peripherals.
+
+config UART_MCHP_DBGU_G1
+	bool "Microchip SAM Debug Unit (DBGU) driver"
+	default y
+	depends on DT_HAS_MICROCHIP_DBGU_G1_UART_ENABLED
+	select PINCTRL
+	select SERIAL_HAS_DRIVER
+	select SERIAL_SUPPORT_INTERRUPT
+	help
+	  This option enables UART driver for group (g1) of DBGU peripherals.
