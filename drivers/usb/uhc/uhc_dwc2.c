@@ -636,6 +636,9 @@ static inline void uhc_dwc2_buffer_fill_ctrl(struct uhc_dwc2_chan *const chan,
 	/* Save the xfer pointer in the buffer */
 	chan->xfer = xfer;
 
+	/* Control stage is always OUT */
+	//sys_clear_bits((mem_addr_t)&chan_regs->hcchar, USB_DWC2_HCCHAR0_EPDIR);
+
 	/* TODO Sync data from cache to memory. For OUT and CTRL transfers */
 }
 
@@ -648,7 +651,7 @@ static inline uint16_t calc_packet_count(const uint16_t size, const uint8_t mps)
 	}
 }
 
-static void uhc_dwc2_buffer_exec_proceed(const struct device *const dev,
+static void uhc_dwc2_buffer_continue(const struct device *const dev,
 					 struct uhc_dwc2_chan *const chan)
 {
 	const struct uhc_dwc2_config *const config = dev->config;
@@ -734,53 +737,6 @@ static void uhc_dwc2_buffer_exec_proceed(const struct device *const dev,
 	sys_write32(hcchar, (mem_addr_t)&chan_regs->hcchar);
 }
 
-static void uhc_dwc2_buffer_exec(const struct device *const dev, struct uhc_dwc2_chan *const chan)
-{
-	const struct uhc_dwc2_config *const config = dev->config;
-	struct usb_dwc2_reg *const dwc2 = config->base;
-	struct uhc_transfer *const xfer = (struct uhc_transfer *)chan->xfer;
-	const struct usb_dwc2_host_chan *const chan_regs = UHC_DWC2_CHAN_REG(dwc2, chan->chan_idx);
-	uint16_t pkt_cnt;
-	uint16_t size;
-	int next_pid;
-	uint32_t hctsiz;
-	uint32_t hcint;
-	uint32_t hcchar;
-
-	LOG_DBG("ep=%02X, mps=%d", xfer->ep, chan->ep_mps);
-
-	if (USB_EP_GET_IDX(xfer->ep) == 0) {
-		/* Control stage is always OUT */
-		sys_clear_bits((mem_addr_t)&chan_regs->hcchar, USB_DWC2_HCCHAR0_EPDIR);
-	}
-
-	if (xfer->interval != 0) {
-		LOG_ERR("Periodic transfer is not supported");
-	}
-
-	pkt_cnt = calc_packet_count(sizeof(struct usb_setup_packet), chan->ep_mps);
-	next_pid = CTRL_STAGE_SETUP;
-	size = sizeof(struct usb_setup_packet);
-
-	hctsiz = (next_pid << USB_DWC2_HCTSIZ_PID_POS) & USB_DWC2_HCTSIZ_PID_MASK;
-	hctsiz |= (pkt_cnt << USB_DWC2_HCTSIZ_PKTCNT_POS) & USB_DWC2_HCTSIZ_PKTCNT_MASK;
-	hctsiz |= (size << USB_DWC2_HCTSIZ_XFERSIZE_POS) & USB_DWC2_HCTSIZ_XFERSIZE_MASK;
-	sys_write32(hctsiz, (mem_addr_t)&chan_regs->hctsiz);
-
-	sys_write32((uint32_t)xfer->setup_pkt, (mem_addr_t)&chan_regs->hcdma);
-
-	/* TODO: Configure split transaction if needed */
-
-	hcint = sys_read32((mem_addr_t)&chan_regs->hcint);
-	sys_write32(hcint, (mem_addr_t)&chan_regs->hcint);
-
-	/* TODO: sync CACHE */
-	hcchar = sys_read32((mem_addr_t)&chan_regs->hcchar);
-	hcchar |= USB_DWC2_HCCHAR0_CHENA;
-	hcchar &= ~USB_DWC2_HCCHAR0_CHDIS;
-	sys_write32(hcchar, (mem_addr_t)&chan_regs->hcchar);
-}
-
 /*
  * Interrupt handler (ISR)
  *
@@ -821,7 +777,7 @@ static void uhc_dwc2_isr_chan_handler(const struct device *const dev,
 		} else if (uhc_dwc2_buffer_is_done(chan)) {
 			chan_event |= BIT(DWC2_CHAN_EVENT_CPLT);
 		} else {
-			uhc_dwc2_buffer_exec_proceed(dev, chan);
+			uhc_dwc2_buffer_continue(dev, chan);
 		}
 
 	} else if (hcint & USB_DWC2_HCINT_XFERCOMPL) {
@@ -1331,36 +1287,6 @@ static inline void uhc_dwc2_handle_chan_events(const struct device *const dev,
 	}
 }
 
-static inline int uhc_dwc2_submit_ctrl_xfer(const struct device *const dev,
-					    struct uhc_dwc2_chan *const chan)
-{
-	struct uhc_transfer *const xfer = uhc_xfer_get_next(dev);
-
-	LOG_HEXDUMP_INF(xfer->setup_pkt, 8, "setup");
-
-	LOG_DBG("endpoint=%02Xh, mps=%d, interval=%d, start_frame=%d, stage=%d, no_status=%d",
-		xfer->ep, xfer->mps, xfer->interval, xfer->start_frame, xfer->stage,
-		xfer->no_status);
-
-	/* TODO: Check that XFER has not already been enqueued? */
-
-	/* net_buf library default to sizeof(void *) alignment, which is at least 4 bytes */
-	if (((uintptr_t)xfer->setup_pkt % 4)) {
-		LOG_WRN("Setup packet address %p is not 4-byte aligned", (void *)xfer->setup_pkt);
-	}
-
-	/* TODO: Buffer addr that will used as dma addr also should be aligned */
-	if (xfer->buf != NULL && (uintptr_t)net_buf_tail(xfer->buf) % 4 != 0) {
-		LOG_WRN("XFER buffer address %08lXh is not 4-byte aligned",
-			(uintptr_t)net_buf_tail(xfer->buf));
-	}
-
-	uhc_dwc2_buffer_fill_ctrl(chan, xfer);
-	uhc_dwc2_buffer_exec(dev, chan);
-
-	return 0;
-}
-
 static void uhc_dwc2_thread(void *const arg1, void *const arg2, void *const arg3)
 {
 	const struct device *const dev = (const struct device *)arg1;
@@ -1435,32 +1361,174 @@ static int uhc_dwc2_bus_resume(const struct device *const dev)
 	return -ENOSYS;
 }
 
-static int uhc_dwc2_enqueue(const struct device *const dev, struct uhc_transfer *const xfer)
+static int uhc_dwc2_config_hctsiz(const struct device *const dev, struct uhc_dwc2_chan *const chan,
+				  const size_t buf_size)
 {
+	const struct uhc_dwc2_config *const config = dev->config;
+	struct usb_dwc2_reg *const dwc2 = config->base;
+	const struct usb_dwc2_host_chan *const chan_regs = UHC_DWC2_CHAN_REG(dwc2, chan->chan_idx);
+	uint16_t pkt_cnt;
+	uint16_t pkt_size;
+	uint8_t pkt_type = USB_EP_TYPE_CONTROL;
+	uint8_t pkt_pid;
+	uint32_t hctsiz;
+
+	pkt_cnt = calc_packet_count(buf_size, chan->ep_mps);
+	pkt_size = MIN(buf_size, chan->ep_mps);
+
+	switch (pkt_type) {
+	case USB_EP_TYPE_CONTROL:
+		pkt_pid = USB_DWC2_HCTSIZ_PID_SETUP;
+		pkt_cnt = calc_packet_count(sizeof(struct usb_setup_packet), chan->ep_mps);
+		pkt_size = sizeof(struct usb_setup_packet);
+		break;
+	case USB_EP_TYPE_BULK:
+	case USB_EP_TYPE_INTERRUPT:
+		pkt_pid = USB_DWC2_HCTSIZ_PID_DATA0;
+		break;
+	case USB_EP_TYPE_ISO:
+		if (dwc2_hal_get_port_speed(dwc2) == UHC_DWC2_SPEED_HIGH) {
+			/* Full-Speed isochronous transfers are always having a single packet:
+			 * - only 1 pkt needed: DATA0
+			 */
+			if (pkt_cnt != 1) {
+				pkt_pid = USB_DWC2_HCTSIZ_PID_DATA0;
+			} else {
+				return -EINVAL;
+			}
+		} else if (USB_EP_DIR_IS_OUT(chan->ep_addr)) {
+			/* High-Speed isochronous OUT transfers are "high-bandwidth":
+			 * - if 1 pkt needed: DATA0
+			 * - if 2 pkt needed: MDATA, DATA1
+			 * - if 3 pkt needed: MDATA, MDATA, DATA2
+			 */
+			if (pkt_cnt == 1) {
+				pkt_pid = USB_DWC2_HCTSIZ_PID_DATA0;
+			} else {
+				pkt_pid = USB_DWC2_HCTSIZ_PID_MDATA;
+			}
+		} else {
+			/* High-Speed isochronous IN transfers are "high-bandwidth":
+			 * - if 1 pkt needed: DATA0
+			 * - if 2 pkt needed: DATA1, DATA0
+			 * - if 3 pkt needed: DATA2, DATA1, DATA0
+			 */
+			if (pkt_cnt == 1) {
+				pkt_pid = USB_DWC2_HCTSIZ_PID_DATA0;
+			} else if (pkt_cnt == 2) {
+				pkt_pid = USB_DWC2_HCTSIZ_PID_DATA1;
+			} else if (pkt_cnt == 3) {
+				pkt_pid = USB_DWC2_HCTSIZ_PID_DATA2;
+			} else {
+				LOG_WRN("unsupported transfer size %d, aborting", buf_size);
+				return -EINVAL;
+			}
+		}
+		break;
+	default:
+		LOG_WRN("unsupported transfer type %d, aborting", pkt_type);
+		return -ENOSYS;
+	}
+
+	LOG_DBG("ep=%02X, mps=%d", chan->ep_addr, chan->ep_mps);
+
+	if (USB_EP_GET_IDX(chan->ep_addr) == 0) {
+	        /* Control stage is always OUT */
+	        sys_clear_bits((mem_addr_t)&chan_regs->hcchar, USB_DWC2_HCCHAR0_EPDIR);
+	}
+
+	hctsiz = (pkt_pid << USB_DWC2_HCTSIZ_PID_POS) & USB_DWC2_HCTSIZ_PID_MASK;
+	hctsiz |= (pkt_cnt << USB_DWC2_HCTSIZ_PKTCNT_POS) & USB_DWC2_HCTSIZ_PKTCNT_MASK;
+	hctsiz |= (pkt_size << USB_DWC2_HCTSIZ_XFERSIZE_POS) & USB_DWC2_HCTSIZ_XFERSIZE_MASK;
+	sys_write32(hctsiz, (mem_addr_t)&chan_regs->hctsiz);
+
+	return 0;
+}
+
+static int uhc_dwc2_process_xfer(const struct device *const dev, struct uhc_transfer *const xfer)
+{
+	const struct uhc_dwc2_config *const config = dev->config;
+	struct usb_dwc2_reg *const dwc2 = config->base;
 	struct uhc_dwc2_data *const priv = uhc_get_private(dev);
+	struct uhc_dwc2_chan *const chan = &priv->chan[USB_EP_GET_IDX(xfer->ep)];
+	const struct usb_dwc2_host_chan *const chan_regs = UHC_DWC2_CHAN_REG(dwc2, chan->chan_idx);
+	const size_t buf_size = USB_EP_DIR_IS_IN(xfer->ep) ? xfer->buf->size : xfer->buf->len;
+	uint8_t pkt_type;
+	uint32_t hcint;
+	uint32_t hcchar;
 	int ret;
 
-	(void)uhc_xfer_append(dev, xfer);
+	/* net_buf library default to sizeof(void *) alignment, which is at least 4 bytes */
+	if (xfer->ep == 0 && (uintptr_t)xfer->setup_pkt % 4 != 0) {
+		LOG_ERR("Setup packet address %p is not 4-byte aligned", (void *)xfer->setup_pkt);
+		return -EINVAL;
+	}
+
+	/* TODO: Buffer addr that will used as dma addr also should be aligned */
+	if (xfer->buf != NULL && (uintptr_t)net_buf_tail(xfer->buf) % 4 != 0) {
+		LOG_ERR("XFER buffer address %08lXh is not 4-byte aligned",
+			(uintptr_t)net_buf_tail(xfer->buf));
+		return -EINVAL;
+	}
+
+	if (xfer->interval != 0) {
+	        LOG_ERR("Periodic transfer is not supported");
+	        return -EINVAL;
+	}
 
 	uhc_lock_internal(dev, K_FOREVER);
 
-	if (USB_EP_GET_IDX(xfer->ep) == 0) {
-		ret = uhc_dwc2_submit_ctrl_xfer(dev, &priv->chan[0]);
-		if (ret) {
-			LOG_ERR("Failed to submit xfer: %d", ret);
-			goto err;
-		}
+	/* TODO: Use bmAttributes from the descriptors from the host class */
+	if (USB_EP_GET_IDX(xfer->ep) == 0x00 || USB_EP_GET_IDX(xfer->ep) == 0x80) {
+		pkt_type = USB_EP_TYPE_CONTROL;
 	} else {
-		LOG_ERR("Non-control endpoint enqueue not implemented yet");
-		ret = -ENOSYS;
+		pkt_type = USB_EP_TYPE_BULK;
+	}
+
+	if (pkt_type == USB_EP_TYPE_CONTROL) {
+		uhc_dwc2_buffer_fill_ctrl(chan, xfer);
+		LOG_DBG("endpoint=%02Xh, mps=%d, interval=%d, start_frame=%d, stage=%d, no_status=%d",
+			xfer->ep, xfer->mps, xfer->interval, xfer->start_frame, xfer->stage,
+			xfer->no_status);
+		LOG_HEXDUMP_INF(xfer->setup_pkt, 8, "setup");
+	}
+
+	ret = uhc_dwc2_config_hctsiz(dev, chan, buf_size);
+	if (ret != 0) {
 		goto err;
 	}
+
+	switch (pkt_type) {
+	case USB_EP_TYPE_CONTROL:
+		sys_write32((uint32_t)xfer->setup_pkt, (mem_addr_t)&chan_regs->hcdma);
+		break;
+	default:
+		sys_write32((uint32_t)xfer->buf->data, (mem_addr_t)&chan_regs->hcdma);
+		break;
+	}
+
+	/* TODO: Configure split transaction if needed */
+
+	hcint = sys_read32((mem_addr_t)&chan_regs->hcint);
+	sys_write32(hcint, (mem_addr_t)&chan_regs->hcint);
+
+	/* TODO: sync CACHE */
+
+	hcchar = sys_read32((mem_addr_t)&chan_regs->hcchar);
+	hcchar |= USB_DWC2_HCCHAR0_CHENA;
+	hcchar &= ~USB_DWC2_HCCHAR0_CHDIS;
+	sys_write32(hcchar, (mem_addr_t)&chan_regs->hcchar);
 
 	ret = 0;
 err:
 	uhc_unlock_internal(dev);
-
 	return ret;
+}
+
+static int uhc_dwc2_enqueue(const struct device *const dev, struct uhc_transfer *const xfer)
+{
+	uhc_xfer_append(dev, xfer);
+	return uhc_dwc2_process_xfer(dev, uhc_xfer_get_next(dev));
 }
 
 static int uhc_dwc2_dequeue(const struct device *const dev, struct uhc_transfer *const xfer)
