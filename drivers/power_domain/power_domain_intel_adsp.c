@@ -11,7 +11,6 @@
 #include <adsp_power.h>
 
 #if CONFIG_SOC_INTEL_ACE15_MTPM
-#include <adsp_power.h>
 #endif /* CONFIG_SOC_INTEL_ACE15_MTPM */
 
 #include <zephyr/logging/log.h>

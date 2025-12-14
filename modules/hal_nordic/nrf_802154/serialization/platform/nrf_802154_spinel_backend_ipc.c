@@ -21,7 +21,6 @@
 #include "../../src/include/nrf_802154_spinel.h"
 
 #if defined(CONFIG_SOC_NRF5340_CPUAPP)
-#include <nrf53_cpunet_mgmt.h>
 #endif
 
 #define LOG_LEVEL LOG_LEVEL_INFO

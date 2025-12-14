@@ -41,7 +41,6 @@
 #include <unistd.h>
 #endif
 #ifdef CONFIG_NEWLIB_LIBC
-#include <unistd.h>
 #endif
 
 #define STACK_SIZE (512 + CONFIG_TEST_EXTRA_STACK_SIZE)
