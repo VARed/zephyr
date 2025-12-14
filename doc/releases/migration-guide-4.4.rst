@@ -39,6 +39,15 @@ Device Drivers and Devicetree
 
 .. zephyr-keep-sorted-start re(^\w)
 
+Comparator
+==========
+
+* Removed :kconfig:option:`MCUX_LPCMP` and the mcux_lpcmp driver (``mcux_lpcmp.c``), which was
+  based on the sensor device driver API. Added :kconfig:option:`COMPARATOR_NXP_LPCMP` and the
+  LPCMP driver (:zephyr_file:`comparator_nxp_lpcmp.c`), based on the comparator device driver
+  API. SoCs that previously supported the sensor mcux_lpcmp driver are now transitioning to
+  support the comparator nxp_lpcmp driver. (:github:`100998`)
+
 Controller Area Network (CAN)
 =============================
 
