@@ -83,7 +83,7 @@ static void rtc_irq_handler(const struct device *dev)
 		sys_clear_bit(config->base + RTC_ISR, RTC_ISR_ALRMF_Pos);
 
 #ifdef CONFIG_RTC_ALARM
-		atomic_set_bit(&data->is_pending, 0);
+		atomic_set_bit(data->is_pending, 0);
 
 		if (data->alarm_cb.cb) {
 			data->alarm_cb.cb(dev, 0, data->alarm_cb.user_data);
@@ -319,7 +319,7 @@ static int rtc_sf32lb_alarm_is_pending(const struct device *dev, uint16_t id)
 		return -EINVAL;
 	}
 
-	return (int)atomic_test_and_clear_bit(&data->is_pending, 0);
+	return (int)atomic_test_and_clear_bit(data->is_pending, 0);
 }
 
 static int rtc_sf32lb_alarm_set_callback(const struct device *dev, uint16_t id,
