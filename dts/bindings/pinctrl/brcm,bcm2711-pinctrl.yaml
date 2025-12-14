@@ -1,0 +1,59 @@
+# Copyright (c) 2025 Muhammad Waleed Badar
+# SPDX-License-Identifier: Apache-2.0
+
+description: Broadcom BCM2711 pin controller
+
+compatible: "brcm,bcm2711-pinctrl"
+
+include: base.yaml
+
+properties:
+  reg:
+    required: true
+
+child-binding:
+  description: |
+    BCM2711 pin controller pin configuration state nodes.
+
+  child-binding:
+    description: |
+      BCM2711 pin controller pin configuration group.
+
+      Each group within a pin configuration state contains pins that share
+      the same bias (pull-up/pull-down) configuration.
+
+    properties:
+      pinmux:
+        type: array
+        required: true
+        description: |
+          An array of pins for this group. Each element is encoded as:
+          - Bits 0-7: Pin number (0-57)
+          - Bits 8-10: Function select (0-7)
+
+          Use BCM2711_PINMUX(pin, func) to construct values.
+
+      bias:
+        type: int
+        enum:
+          - 0  # BCM2711_PULL_NONE
+          - 1  # BCM2711_PULL_DOWN
+          - 2  # BCM2711_PULL_UP
+        default: 0
+        description: |
+          Pull resistor configuration:
+            0 = No pull resistor (BCM2711_PULL_NONE)
+            1 = Pull-down (BCM2711_PULL_DOWN)
+            2 = Pull-up (BCM2711_PULL_UP)
+
+      bias-disable:
+        type: boolean
+        description: Disable any pin bias (sets bias to 0)
+
+      bias-pull-down:
+        type: boolean
+        description: Enable pull-down resistor (sets bias to 1)
+
+      bias-pull-up:
+        type: boolean
+        description: Enable pull-up resistor (sets bias to 2)
