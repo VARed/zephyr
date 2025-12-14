@@ -18,13 +18,11 @@
 
 #if defined(CONFIG_SOC_SERIES_CH32V00X)
 #define CH32V00x 1
-#include <ch32fun.h>
 #endif /* defined(CONFIG_SOC_SERIES_CH32V00X) */
 
 #if defined(CONFIG_SOC_SERIES_QINGKE_V4B)
 #define CH32V20x    1
 #define CH32V20x_D6 1
-#include <ch32fun.h>
 #endif /* defined(CONFIG_SOC_SERIES_QINGKE_V4B) */
 
 #if defined(CONFIG_SOC_SERIES_QINGKE_V4C)
@@ -32,7 +30,6 @@
 #if defined(CONFIG_SOC_CH32V208)
 #define CH32V20x_D8W 1
 #endif
-#include <ch32fun.h>
 #endif /* defined(CONFIG_SOC_SERIES_QINGKE_V4C) */
 
 #if defined(CONFIG_SOC_SERIES_QINGKE_V4F)
@@ -42,7 +39,6 @@
 #elif defined(CONFIG_SOC_CH32V307)
 #define CH32V30x_D8C 1
 #endif
-#include <ch32fun.h>
 #endif /* defined(CONFIG_SOC_SERIES_QINGKE_V4F) */
 
 #endif

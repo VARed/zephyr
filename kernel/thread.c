@@ -1057,7 +1057,6 @@ int z_vrfy_k_thread_runtime_stack_safety_unused_threshold_get(struct k_thread *t
 
 	return z_impl_k_thread_runtime_stack_safety_unused_threshold_set(thread);
 }
-#include <zephyr/syscalls/k_thread_runtime_stack_safety_unused_threshold_get_mrsh.c>
 #endif /* CONFIG_USERSPACE */
 #endif /* CONFIG_THREAD_RUNTIME_STACK_SAFETY */
 

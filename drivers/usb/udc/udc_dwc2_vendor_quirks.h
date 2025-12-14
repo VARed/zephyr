@@ -329,7 +329,6 @@ DT_INST_FOREACH_STATUS_OKAY(QUIRK_NRF_USBHS_DEFINE)
 #define USBHS_DT_WRAPPER_REG_ADDR(n) UINT_TO_POINTER(DT_INST_REG_ADDR_BY_NAME(n, wrapper))
 
 #include <nrfx.h>
-#include <zephyr/logging/log.h>
 #include <zephyr/drivers/clock_control.h>
 #include <zephyr/drivers/clock_control/nrf_clock_control.h>
 
@@ -529,8 +528,6 @@ DT_INST_FOREACH_STATUS_OKAY(QUIRK_NRF_USBHS_DEFINE)
 #if DT_HAS_COMPAT_STATUS_OKAY(espressif_esp32_usb_otg)
 
 #include <zephyr/drivers/interrupt_controller/intc_esp32.h>
-#include <zephyr/drivers/clock_control.h>
-#include <zephyr/logging/log.h>
 
 #include <esp_err.h>
 #include <esp_private/usb_phy.h>
