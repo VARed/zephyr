@@ -15,6 +15,8 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/reset.h>
 #include <zephyr/pm/policy.h>
+#include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/irq.h>
 #include <zephyr/cache.h>
@@ -366,12 +368,33 @@ static int stm32_sdmmc_card_detect_uninit(struct stm32_sdmmc_priv *priv);
 
 static bool stm32_sdmmc_card_present(struct stm32_sdmmc_priv *priv);
 
-static int stm32_sdmmc_access_init(struct disk_info *disk)
+static int stm32_sdmmc_pm_policy_state_lock_get(const struct device *dev)
 {
-	const struct device *dev = disk->dev;
-	struct stm32_sdmmc_priv *priv = dev->data;
-	HAL_StatusTypeDef hal_ret;
+	int err = 0;
+
+	if (IS_ENABLED(CONFIG_PM)) {
+		pm_policy_state_lock_get(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+		err = pm_device_runtime_get(dev);
+		if (err) {
+			pm_policy_state_lock_put(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+		}
+	}
+
+	return err;
+}
+
+static void stm32_sdmmc_pm_policy_state_lock_put(const struct device *dev)
+{
+	if (IS_ENABLED(CONFIG_PM)) {
+		pm_device_runtime_put(dev);
+		pm_policy_state_lock_put(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+	}
+}
+
+static int stm32_sdmmc_hw_activate(struct stm32_sdmmc_priv *priv)
+{
 	int err;
+	HAL_StatusTypeDef hal_ret;
 
 	err = stm32_sdmmc_pwr_on(priv);
 	if (err) {
@@ -381,45 +404,28 @@ static int stm32_sdmmc_access_init(struct disk_info *disk)
 	/* Configure dt provided device signals when available */
 	err = pinctrl_apply_state(priv->pcfg, PINCTRL_STATE_DEFAULT);
 	if (err < 0) {
-		stm32_sdmmc_pwr_off(priv);
-		return err;
+		goto out_pwr_off;
 	}
-
-#if !defined(CONFIG_SDMMC_STM32_EMMC)
-	err = stm32_sdmmc_card_detect_init(priv);
-	if (err) {
-		stm32_sdmmc_pwr_off(priv);
-		return err;
-	}
-#endif
-
-	if (!stm32_sdmmc_card_present(priv)) {
-		priv->status = DISK_STATUS_NOMEDIA;
-		err = -ENODEV;
-		goto error;
-	}
-
-	priv->status = DISK_STATUS_UNINIT;
-
-#if STM32_SDMMC_USE_DMA
-	err = stm32_sdmmc_dma_init(priv);
-	if (err) {
-		LOG_ERR("DMA init failed");
-		goto error;
-	}
-#endif
 
 	err = stm32_sdmmc_clock_enable(priv);
 	if (err) {
 		LOG_ERR("failed to init clocks");
-		goto error;
+		goto out_pwr_off;
 	}
 
 	err = reset_line_toggle_dt(&priv->reset);
 	if (err) {
 		LOG_ERR("failed to reset peripheral");
-		goto error;
+		goto out_clk_off;
 	}
+
+#if STM32_SDMMC_USE_DMA
+	err = stm32_sdmmc_dma_init(priv);
+	if (err) {
+		LOG_ERR("DMA init failed");
+		goto out_clk_off;
+	}
+#endif
 
 #ifdef CONFIG_SDMMC_STM32_EMMC
 	hal_ret = HAL_MMC_Init(&priv->hsd);
@@ -429,7 +435,7 @@ static int stm32_sdmmc_access_init(struct disk_info *disk)
 	if (hal_ret != HAL_OK) {
 		LOG_ERR("failed to init stm32_sdmmc (ErrorCode 0x%X)", priv->hsd.ErrorCode);
 		err = -EIO;
-		goto error;
+		goto out_dma_deinit;
 	}
 
 	if (SDMMC_BUS_WIDTH != SDMMC_BUS_WIDE_1B) {
@@ -443,7 +449,7 @@ static int stm32_sdmmc_access_init(struct disk_info *disk)
 			LOG_ERR("failed to configure wide bus operation (ErrorCode 0x%X)",
 				priv->hsd.ErrorCode);
 			err = -EIO;
-			goto error;
+			goto out_dma_deinit;
 		}
 	}
 
@@ -451,23 +457,25 @@ static int stm32_sdmmc_access_init(struct disk_info *disk)
 	stm32_sdmmc_fc_enable(priv);
 #endif
 
-	priv->status = DISK_STATUS_OK;
-	return 0;
-error:
-#if !defined(CONFIG_SDMMC_STM32_EMMC)
-	stm32_sdmmc_card_detect_uninit(priv);
-#endif /* !CONFIG_SDMMC_STM32_EMMC */
+	return 0; /* Success */
+
+out_dma_deinit:
+#if STM32_SDMMC_USE_DMA
+	(void)stm32_sdmmc_dma_deinit(priv);
+#endif
+out_clk_off:
+	(void)stm32_sdmmc_clock_disable(priv);
+out_pwr_off:
 	stm32_sdmmc_pwr_off(priv);
 	return err;
 }
 
-static int stm32_sdmmc_access_deinit(struct stm32_sdmmc_priv *priv)
+static int stm32_sdmmc_hw_deactivate(struct stm32_sdmmc_priv *priv)
 {
+	int err = 0;
 	HAL_StatusTypeDef hal_ret;
 
 #if STM32_SDMMC_USE_DMA
-	int err;
-
 	err = stm32_sdmmc_dma_deinit(priv);
 	if (err) {
 		LOG_ERR("DMA deinit failed");
@@ -479,19 +487,94 @@ static int stm32_sdmmc_access_deinit(struct stm32_sdmmc_priv *priv)
 	hal_ret = HAL_MMC_DeInit(&priv->hsd);
 #else
 	hal_ret = HAL_SD_DeInit(&priv->hsd);
-	stm32_sdmmc_clock_disable(priv);
 #endif
 	if (hal_ret != HAL_OK) {
 		LOG_ERR("failed to deinit stm32_sdmmc (ErrorCode 0x%X)", priv->hsd.ErrorCode);
 		return -EIO;
 	}
+	/* Gate SDMMC clocks and reset peripheral to kill any latent state */
+	(void)stm32_sdmmc_clock_disable(priv);
+	err = reset_line_toggle_dt(&priv->reset);
+	if (err) {
+		LOG_ERR("failed to reset peripheral");
+		k_sem_give(&priv->thread_lock);
+		return err;
+	}
+
+	stm32_sdmmc_pwr_off(priv);
+	return 0;
+}
+
+static int stm32_sdmmc_access_init(struct disk_info *disk)
+{
+	const struct device *dev = disk->dev;
+	struct stm32_sdmmc_priv *priv = dev->data;
+	int err;
+
+	/* Card detect and presence is independent of power */
+#if !defined(CONFIG_SDMMC_STM32_EMMC)
+	err = stm32_sdmmc_card_detect_init(priv);
+	if (err) {
+		return err;
+	}
+#endif
+	if (!stm32_sdmmc_card_present(priv)) {
+		priv->status = DISK_STATUS_NOMEDIA;
+		err = -ENODEV;
+		goto error;
+	}
+
+	priv->status = DISK_STATUS_UNINIT;
+
+	/* Now we know card is present, block the system from going to sleep.
+	 * This is needed for SDMMC to work in STM32 devices when PM is enabled.
+	 */
+	err = stm32_sdmmc_pm_policy_state_lock_get(dev);
+	if (err) {
+		return err;
+	}
+
+	/* If CONFIG_PM_DEVICE_RUNTIME is enabled, stm32_sdmmc_pm_policy_state_lock_get
+	 * calls stm32_sdmmc_pm_action which configures power, pins, clocks, etc.
+	 * However, if PM is not enabled, manual bring up is needed.
+	 */
+#if !IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)
+	err = stm32_sdmmc_hw_activate(priv);
+	if (err != 0) {
+		goto error;
+	}
+#endif /* !CONFIG_PM_DEVICE_RUNTIME */
+
+	priv->status = DISK_STATUS_OK;
+	err = 0;
+	goto out_unlock; /* success */
+error:
+#if !defined(CONFIG_SDMMC_STM32_EMMC)
+	stm32_sdmmc_card_detect_uninit(priv);
+#endif /* !CONFIG_SDMMC_STM32_EMMC */
+out_unlock:
+	stm32_sdmmc_pm_policy_state_lock_put(dev);
+	return err;
+}
+
+static int stm32_sdmmc_access_deinit(const struct device *dev)
+{
+	struct stm32_sdmmc_priv *priv = dev->data;
+#if !IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)
+	int err;
+
+	err = stm32_sdmmc_hw_deactivate(priv);
+	if (err) {
+		return err;
+	}
+#endif /* !CONFIG_PM_DEVICE_RUNTIME */
 
 #if !defined(CONFIG_SDMMC_STM32_EMMC)
 	stm32_sdmmc_card_detect_uninit(priv);
 #endif
-	stm32_sdmmc_pwr_off(priv);
 
 	priv->status = DISK_STATUS_UNINIT;
+
 	return 0;
 }
 
@@ -548,17 +631,21 @@ static int stm32_sdmmc_access_read(struct disk_info *disk, uint8_t *data_buf,
 {
 	const struct device *dev = disk->dev;
 	struct stm32_sdmmc_priv *priv = dev->data;
-	int err;
+	int err = 0;
+
+	err = stm32_sdmmc_pm_policy_state_lock_get(dev);
+	if (err) {
+		return err;
+	}
 
 	k_sem_take(&priv->thread_lock, K_FOREVER);
-	pm_policy_state_lock_get(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
 
 #if STM32_SDMMC_USE_DMA_SHARED
 	/* Initialise the shared DMA channel for the current direction */
 	priv->dma_txrx_handle.Init.Direction = LL_DMA_DIRECTION_PERIPH_TO_MEMORY;
 	if (HAL_DMA_Init(&priv->dma_txrx_handle) != HAL_OK) {
 		err = -EIO;
-		goto end;
+		goto out_pm_unlock;
 	}
 #endif
 
@@ -572,7 +659,10 @@ static int stm32_sdmmc_access_read(struct disk_info *disk, uint8_t *data_buf,
 
 	err = stm32_sdmmc_read_blocks(&priv->hsd, data_buf, start_sector, num_sector);
 	if (err != 0) {
-		goto end;
+#if STM32_SDMMC_USE_DMA_SHARED
+		(void)HAL_DMA_DeInit(&priv->dma_txrx_handle);
+#endif
+		goto out_pm_unlock;
 	}
 
 	k_sem_take(&priv->sync, K_FOREVER);
@@ -591,22 +681,22 @@ static int stm32_sdmmc_access_read(struct disk_info *disk, uint8_t *data_buf,
 #if STM32_SDMMC_USE_DMA_SHARED
 	if (HAL_DMA_DeInit(&priv->dma_txrx_handle) != HAL_OK) {
 		err = -EIO;
-		goto end;
+		goto out_pm_unlock;
 	}
 #endif
 
 	if (priv->status != DISK_STATUS_OK) {
 		LOG_ERR("sd read error %d", priv->status);
 		err = -EIO;
-		goto end;
+		goto out_pm_unlock;
 	}
 
 	while (!stm32_sdmmc_is_card_in_transfer(&priv->hsd)) {
 	}
 
-end:
-	pm_policy_state_lock_put(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+out_pm_unlock:
 	k_sem_give(&priv->thread_lock);
+	stm32_sdmmc_pm_policy_state_lock_put(dev);
 	return err;
 }
 
@@ -650,15 +740,19 @@ static int stm32_sdmmc_access_write(struct disk_info *disk,
 	struct stm32_sdmmc_priv *priv = dev->data;
 	int err;
 
+	err = stm32_sdmmc_pm_policy_state_lock_get(dev);
+	if (err) {
+		return err;
+	}
+
 	k_sem_take(&priv->thread_lock, K_FOREVER);
-	pm_policy_state_lock_get(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
 
 #if STM32_SDMMC_USE_DMA_SHARED
 	/* Initialise the shared DMA channel for the current direction */
 	priv->dma_txrx_handle.Init.Direction = LL_DMA_DIRECTION_MEMORY_TO_PERIPH;
 	if (HAL_DMA_Init(&priv->dma_txrx_handle) != HAL_OK) {
 		err = -EIO;
-		goto end;
+		goto out_pm_unlock;
 	}
 #endif
 
@@ -668,7 +762,10 @@ static int stm32_sdmmc_access_write(struct disk_info *disk,
 
 	err = stm32_sdmmc_write_blocks(&priv->hsd, (uint8_t *)data_buf, start_sector, num_sector);
 	if (err != 0) {
-		goto end;
+#if STM32_SDMMC_USE_DMA_SHARED
+		(void)HAL_DMA_DeInit(&priv->dma_txrx_handle);
+#endif
+		goto out_pm_unlock;
 	}
 
 	k_sem_take(&priv->sync, K_FOREVER);
@@ -676,33 +773,44 @@ static int stm32_sdmmc_access_write(struct disk_info *disk,
 #if STM32_SDMMC_USE_DMA_SHARED
 	if (HAL_DMA_DeInit(&priv->dma_txrx_handle) != HAL_OK) {
 		LOG_ERR("DMA deinit error");
-		err  = -EIO;
-		goto end;
+		err = -EIO;
+		goto out_pm_unlock;
 	}
 #endif
 
 	if (priv->status != DISK_STATUS_OK) {
 		LOG_ERR("sd write error %d", priv->status);
 		err = -EIO;
-		goto end;
+		goto out_pm_unlock;
 	}
 
 	while (!stm32_sdmmc_is_card_in_transfer(&priv->hsd)) {
 	}
 
-end:
-	pm_policy_state_lock_put(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+out_pm_unlock:
 	k_sem_give(&priv->thread_lock);
+	stm32_sdmmc_pm_policy_state_lock_put(dev);
 	return err;
 }
 
-static int stm32_sdmmc_get_card_info(HandleTypeDef *hsd, CardInfoTypeDef *info)
+static int stm32_sdmmc_get_card_info(const struct device *dev, HandleTypeDef *hsd, CardInfoTypeDef *info)
 {
+	int err;
+
+	err = stm32_sdmmc_pm_policy_state_lock_get(dev);
+	if (err) {
+		return err;
+	}
+
 #ifdef CONFIG_SDMMC_STM32_EMMC
-	return (HAL_MMC_GetCardInfo(hsd, info) == HAL_OK) ? 0 : -EIO;
+	err = (HAL_MMC_GetCardInfo(hsd, info) == HAL_OK) ? 0 : -EIO;
 #else
-	return (HAL_SD_GetCardInfo(hsd, info) == HAL_OK) ? 0 : -EIO;
+	err = (HAL_SD_GetCardInfo(hsd, info) == HAL_OK) ? 0 : -EIO;
 #endif
+
+	stm32_sdmmc_pm_policy_state_lock_put(dev);
+
+	return err;
 }
 
 static int stm32_sdmmc_access_ioctl(struct disk_info *disk, uint8_t cmd,
@@ -715,14 +823,14 @@ static int stm32_sdmmc_access_ioctl(struct disk_info *disk, uint8_t cmd,
 
 	switch (cmd) {
 	case DISK_IOCTL_GET_SECTOR_COUNT:
-		err = stm32_sdmmc_get_card_info(&priv->hsd, &info);
+		err = stm32_sdmmc_get_card_info(dev, &priv->hsd, &info);
 		if (err != 0) {
 			return err;
 		}
 		*(uint32_t *)buff = info.LogBlockNbr;
 		break;
 	case DISK_IOCTL_GET_SECTOR_SIZE:
-		err = stm32_sdmmc_get_card_info(&priv->hsd, &info);
+		err = stm32_sdmmc_get_card_info(dev, &priv->hsd, &info);
 		if (err != 0) {
 			return err;
 		}
@@ -737,7 +845,7 @@ static int stm32_sdmmc_access_ioctl(struct disk_info *disk, uint8_t cmd,
 	case DISK_IOCTL_CTRL_INIT:
 		return stm32_sdmmc_access_init(disk);
 	case DISK_IOCTL_CTRL_DEINIT:
-		return stm32_sdmmc_access_deinit(priv);
+		return stm32_sdmmc_access_deinit(dev);
 	default:
 		return -EINVAL;
 	}
@@ -796,7 +904,7 @@ static void stm32_sdmmc_cd_handler(struct k_work *item)
 		priv->status = DISK_STATUS_UNINIT;
 	} else {
 		LOG_DBG("card removed");
-		stm32_sdmmc_access_deinit(priv);
+		stm32_sdmmc_access_deinit(stm32_sdmmc_info.dev);
 		priv->status = DISK_STATUS_NOMEDIA;
 	}
 }
@@ -896,7 +1004,7 @@ static void stm32_sdmmc_pwr_off(struct stm32_sdmmc_priv *priv)
 	/* PINCTRL sleep mode when powered down */
 	ret = pinctrl_apply_state(priv->pcfg, PINCTRL_STATE_SLEEP);
 	if (ret != 0 && ret != ENOTSUP) {
-		LOG_WRN("Failed to configure pins for sleep (%d)", ret);
+		LOG_WRN_ONCE("Failed to configure pins for sleep (%d)", ret);
 	}
 	gpio_pin_configure_dt(&priv->pe, GPIO_OUTPUT_INACTIVE);
 }
@@ -945,6 +1053,82 @@ void stm32_sdmmc_get_card_csd(const struct device *dev, uint32_t csd[4])
 	const struct stm32_sdmmc_priv *priv = dev->data;
 
 	memcpy(csd, &priv->hsd.CSD, sizeof(priv->hsd.CSD));
+}
+
+static int stm32_sdmmc_activate(const struct device *dev)
+{
+	struct stm32_sdmmc_priv *priv = dev->data;
+	int err = 0;
+
+	pm_policy_state_lock_get(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+	/* serialize against read/write */
+	k_sem_take(&priv->thread_lock, K_FOREVER);
+
+	err = stm32_sdmmc_hw_activate(priv);
+	if (err) {
+		goto out;
+	}
+
+	/* IRQ last */
+	priv->irq_config(dev);
+	irq_enable(DT_INST_IRQN(0));
+
+out:
+	k_sem_give(&priv->thread_lock);
+	pm_policy_state_lock_put(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+	return err;
+}
+
+static int stm32_sdmmc_suspend(const struct device *dev)
+{
+	struct stm32_sdmmc_priv *priv = dev->data;
+	int err;
+
+	pm_policy_state_lock_get(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+	/* serialize against read/write */
+	k_sem_take(&priv->thread_lock, K_FOREVER);
+
+	/* Stop IRQs first so nothing wakes us/keeps us busy */
+	irq_disable(DT_INST_IRQN(0));
+	NVIC_ClearPendingIRQ(DT_INST_IRQN(0));
+
+	err = stm32_sdmmc_hw_deactivate(priv);
+	if (err) {
+		LOG_ERR("Failed to suspend SDMMC");
+	}
+
+	/* If HSI48 was used only for SDMMC, system PM may turn it off later.
+	   If you want to force it off right here (safe if USB not used): */
+#if defined(LL_RCC_HSI48_IsReady)
+	if (LL_RCC_HSI48_IsReady()) {
+		LL_RCC_HSI48_Disable();
+		while (LL_RCC_HSI48_IsReady()) {
+			;
+		}
+	}
+#endif
+
+	k_sem_give(&priv->thread_lock);
+	pm_policy_state_lock_put(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+	return err;
+}
+
+int stm32_sdmmc_pm_action(const struct device *dev, enum pm_device_action action)
+{
+	int err;
+
+	switch (action) {
+	case PM_DEVICE_ACTION_RESUME:
+		err = stm32_sdmmc_activate(dev);
+		break;
+	case PM_DEVICE_ACTION_SUSPEND:
+		err = stm32_sdmmc_suspend(dev);
+		break;
+	default:
+		return -ENOTSUP;
+	}
+
+	return err;
 }
 
 #if DT_NODE_HAS_STATUS_OKAY(DT_DRV_INST(0))
@@ -1026,7 +1210,9 @@ static struct stm32_sdmmc_priv stm32_sdmmc_priv_1 = {
 #endif
 };
 
-DEVICE_DT_INST_DEFINE(0, disk_stm32_sdmmc_init, NULL,
+PM_DEVICE_DT_INST_DEFINE(0, stm32_sdmmc_pm_action);
+
+DEVICE_DT_INST_DEFINE(0, disk_stm32_sdmmc_init, PM_DEVICE_DT_INST_GET(0),
 		    &stm32_sdmmc_priv_1, NULL, POST_KERNEL,
 		    CONFIG_SD_INIT_PRIORITY,
 		    NULL);
