@@ -5,7 +5,7 @@
 
 #define DT_DRV_COMPAT ti_drv84xx
 
-#include <zephyr/drivers/stepper.h>
+#include <zephyr/drivers/stepper_drv.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/stepper/stepper_drv84xx.h>
 #include <step_dir_stepper_common.h>

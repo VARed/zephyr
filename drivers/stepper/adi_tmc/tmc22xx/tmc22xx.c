@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <zephyr/drivers/stepper.h>
+#include <zephyr/drivers/stepper_drv.h>
 #include <zephyr/drivers/gpio.h>
 #include <step_dir_stepper_common.h>
 
