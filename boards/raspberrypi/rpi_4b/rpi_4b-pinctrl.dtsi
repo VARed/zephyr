@@ -1,0 +1,51 @@
+/*
+ * Copyright (c) 2025 Muhmmad Waleed Badar
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/pinctrl/bcm2711-pinctrl.h>
+
+&pinctrl {
+	uart0_gpio14: uart0-gpio14 {
+		group1 {
+			pinmux = <BCM2711_PINMUX(14, BCM2711_FSEL_ALT0)>,
+				 <BCM2711_PINMUX(15, BCM2711_FSEL_ALT0)>;
+		};
+	};
+
+	uart1_gpio14: uart1-gpio14 {
+		group1 {
+			pinmux = <BCM2711_PINMUX(14, BCM2711_FSEL_ALT5)>,
+				 <BCM2711_PINMUX(15, BCM2711_FSEL_ALT5)>;
+		};
+	};
+
+	uart2_gpio0: uart2-gpio0 {
+		group1 {
+			pinmux = <BCM2711_PINMUX(0, BCM2711_FSEL_ALT4)>,
+				 <BCM2711_PINMUX(1, BCM2711_FSEL_ALT4)>;
+		};
+	};
+
+	uart3_gpio4: uart3-gpio4 {
+		group1 {
+			pinmux = <BCM2711_PINMUX(4, BCM2711_FSEL_ALT4)>,
+				 <BCM2711_PINMUX(5, BCM2711_FSEL_ALT4)>;
+		};
+	};
+
+	uart4_gpio8: uart4-gpio8 {
+		group1 {
+			pinmux = <BCM2711_PINMUX(8, BCM2711_FSEL_ALT4)>,
+				 <BCM2711_PINMUX(9, BCM2711_FSEL_ALT4)>;
+		};
+	};
+
+	uart5_gpio12: uart5-gpio12 {
+		group1 {
+			pinmux = <BCM2711_PINMUX(12, BCM2711_FSEL_ALT4)>,
+				 <BCM2711_PINMUX(13, BCM2711_FSEL_ALT4)>;
+		};
+	};
+};
