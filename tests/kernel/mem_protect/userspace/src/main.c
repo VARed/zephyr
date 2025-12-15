@@ -343,7 +343,7 @@ ZTEST_USER(userspace, test_write_kernram)
 	zassert_unreachable("Write to kernel RAM did not fault");
 }
 
-extern int _k_neg_eagain;
+int _k_neg_eagain = -EAGAIN;
 
 #include <zephyr/linker/linker-defs.h>
 
