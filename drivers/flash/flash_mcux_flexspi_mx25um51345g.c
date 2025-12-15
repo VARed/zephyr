@@ -397,6 +397,10 @@ static int flash_flexspi_nor_write(const struct device *dev, off_t offset,
 						    data->port,
 						    offset);
 
+	if (!dst) {
+		return -EINVAL;
+	}
+
 	if (memc_flexspi_is_running_xip(data->controller)) {
 		/*
 		 * ==== ENTER CRITICAL SECTION ====
@@ -464,6 +468,10 @@ static int flash_flexspi_nor_erase(const struct device *dev, off_t offset,
 	uint8_t *dst = memc_flexspi_get_ahb_address(data->controller,
 						    data->port,
 						    offset);
+
+	if (!dst) {
+		return -EINVAL;
+	}
 
 	if (offset % SPI_NOR_SECTOR_SIZE) {
 		LOG_ERR("Invalid offset");
