@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <zephyr/drivers/stepper.h>
+#include <zephyr/drivers/stepper_drv.h>
 #include "tmc51xx.h"
 #include <adi_tmc5xxx_common.h>
 

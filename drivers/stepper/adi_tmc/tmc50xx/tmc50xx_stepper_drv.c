@@ -9,7 +9,7 @@
 #include "tmc50xx.h"
 #include <adi_tmc5xxx_common.h>
 
-#include <zephyr/drivers/stepper.h>
+#include <zephyr/drivers/stepper_drv.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_DECLARE(tmc50xx, CONFIG_STEPPER_LOG_LEVEL);

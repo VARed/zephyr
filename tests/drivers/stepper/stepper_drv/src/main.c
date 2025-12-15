@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <zephyr/ztest.h>
-#include <zephyr/drivers/stepper.h>
+#include <zephyr/drivers/stepper_drv.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
 
 struct stepper_drv_fixture {

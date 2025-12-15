@@ -8,6 +8,7 @@
 #define ZEPHYR_INCLUDE_DRIVERS_STEPPER_STEPPER_FAKE_H_
 
 #include <zephyr/drivers/stepper.h>
+#include <zephyr/drivers/stepper_drv.h>
 #include <zephyr/fff.h>
 
 #ifdef __cplusplus

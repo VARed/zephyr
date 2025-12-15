@@ -6,7 +6,7 @@
 #define DT_DRV_COMPAT allegro_a4979
 
 #include <zephyr/kernel.h>
-#include <zephyr/drivers/stepper.h>
+#include <zephyr/drivers/stepper_drv.h>
 #include <zephyr/drivers/gpio.h>
 #include <step_dir_stepper_common.h>
 
